@@ -6,7 +6,8 @@ local utils = require('bqf.utils')
 ---@field height number
 ---@field hrtime number
 ---@field tuneLnum number
----@field winView table
+---@field winView vim.fn.winsaveview.ret
+---@field winBuf number
 local Win = {}
 
 ---
@@ -21,6 +22,7 @@ function Win:new(winid)
     obj.hrtime = nil
     obj.tuneLnum = nil
     obj.winView = nil
+    obj.winBuf = nil
     return obj
 end
 
@@ -29,6 +31,7 @@ function Win:set(o)
     self.hrtime = o.hrtime
     self.tuneLnum = o.tuneLnum
     self.winView = o.winView
+    self.winBuf = o.winBuf
 end
 
 ---

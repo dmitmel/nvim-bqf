@@ -74,6 +74,7 @@ local function resetWinTop(qwinid, winid, qfPos, bwrow)
     utils.winCall(winid, function()
         local qbufnr = api.nvim_win_get_buf(qwinid)
         local aws = mgws:adjacentWin(qbufnr, winid)
+        local winBuf = api.nvim_win_get_buf(winid)
         local winView = fn.winsaveview()
         local topline, lnum = winView.topline, winView.lnum
         local awrow = fn.winline() - 1
@@ -111,26 +112,26 @@ local function resetWinTop(qwinid, winid, qfPos, bwrow)
         log.debug('after topline:', topline, 'topfill:', topfill, 'lnum:', lnum, 'tuneLnum:', tuneLnum)
         log.debug('botline:', botline)
 
-        local awsWinView = aws.winView
-        log.debug('adjacent winview:', awsWinView)
-        local hrtime
-        if awsWinView and not vim.tbl_isempty(awsWinView) and aws.tuneLnum ~= LNUM.KEEP then
-            if aws.tuneLnum == LNUM.UP and winView.lnum <= awsWinView.lnum then
+        log.debug('adjacent winview:', aws.winView)
+        local hrtime = nil
+        if aws.winView and not vim.tbl_isempty(aws.winView) and aws.tuneLnum ~= LNUM.KEEP
+            and aws.winBuf == winBuf then
+            if aws.tuneLnum == LNUM.UP and winView.lnum <= aws.winView.lnum then
                 mcore.resetView({
                     topline = topline,
                     topfill = topfill,
-                    lnum = math.min(botline, awsWinView.lnum)
+                    lnum = math.min(botline, aws.winView.lnum)
                 })
-            elseif aws.tuneLnum == LNUM.DOWN and winView.lnum >= awsWinView.lnum then
+            elseif aws.tuneLnum == LNUM.DOWN and winView.lnum >= aws.winView.lnum then
                 mcore.resetView({
                     topline = topline,
                     topfill = topfill,
-                    lnum = math.max(topline, awsWinView.lnum)
+                    lnum = math.max(topline, aws.winView.lnum)
                 })
             end
+            winView = aws.winView
         else
             winView.topline, winView.topfill = topline, topfill
-            awsWinView = winView
             hrtime = uv.hrtime()
             if tuneLnum ~= LNUM.KEEP then
                 if tuneLnum == LNUM.UP then
@@ -140,7 +141,13 @@ local function resetWinTop(qwinid, winid, qfPos, bwrow)
             end
         end
 
-        aws:set({height = aheight, hrtime = hrtime, tuneLnum = tuneLnum, winView = awsWinView})
+        aws:set({
+            height = aheight,
+            hrtime = hrtime,
+            tuneLnum = tuneLnum,
+            winView = winView,
+            winBuf = winBuf
+        })
         log.debug('adjacent window session:', aws)
     end)
 end
@@ -170,15 +177,26 @@ function M.resetWinView(qbufnr)
         end
         for _, winid in ipairs(api.nvim_tabpage_list_wins(0)) do
             local aws = mgws:adjacentWin(qbufnr, winid)
-            if type(aws.winView) == 'table' and not vim.tbl_isempty(aws.winView) then
+            local winView = aws.winView
+            if type(winView) == 'table' and not vim.tbl_isempty(winView) then
+                aws.winView = {} --[[@as any]]
                 utils.winCall(winid, function()
+                    if api.nvim_get_current_buf() ~= aws.winBuf then
+                        return
+                    end
                     local hrtime = aws.hrtime or 0
-                    local winView = aws.winView
-                    local lnum, col = winView.lnum, winView.col + 1
-                    if uv.hrtime() - hrtime > 100000000 then
-                        fn.setpos([['']], {0, lnum, col, 0})
-                    else
-                        api.nvim_win_set_cursor(0, {lnum, col})
+                    if uv.hrtime() - hrtime > 100 * 1000 * 1000 then
+                        local lnum = math.min(winView.lnum, api.nvim_buf_line_count(0))
+                        fn.setpos([['']], {0, lnum, winView.col + 1, winView.coladd})
+                        return
+                    end
+                    if not (vim.bo.buftype == 'terminal' and api.nvim_get_mode().mode == 't') then
+                        mcore.resetView({
+                            lnum = winView.lnum,
+                            col = winView.col,
+                            coladd = winView.coladd,
+                            curswant = winView.curswant
+                        })
                         cmd.normal({
                             aws.tuneLnum == LNUM.UP and 'zb' or 'zt',
                             bang = true,
@@ -186,7 +204,6 @@ function M.resetWinView(qbufnr)
                         })
                     end
                 end)
-                aws.winView = {}
             end
         end
     end)
@@ -283,8 +300,8 @@ local function revertClosingWins(qwinid, pwinid, qfPos, layoutCallback)
         local aws = mgws:adjacentWin(qbufnr, winid)
         if aws and aws.winView then
             local winView = utils.winCall(winid, fn.winsaveview)
-            if aws.tuneLnum == LNUM.KEEP then
-                aws.winView = {}
+            if aws.tuneLnum == LNUM.KEEP or aws.winBuf ~= api.nvim_win_get_buf(winid) then
+                aws.winView = {} --[[@as any]]
             end
             local topline, topfill = winView.topline, winView.topfill
             if qfPos[1] == POS.ABOVE or qfPos[2] == POS.TOP then
@@ -303,6 +320,7 @@ local function revertClosingWins(qwinid, pwinid, qfPos, layoutCallback)
             log.debug('revertClosingWins:', aws.winView, '\n')
             utils.winCall(winid, function()
                 mcore.resetView(aws.winView)
+                aws.winView = {} --[[@as any]]
             end)
         end
     end
